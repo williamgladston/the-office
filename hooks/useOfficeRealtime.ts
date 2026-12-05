@@ -7,7 +7,10 @@ import type {
   ActiveDirectCall,
   CallMediaType,
   ClientMessage,
+  ConnectAlert,
+  ConnectAlertKind,
   DeskState,
+  DirectChatMessage,
   FacingDirection,
   IncomingCallInvite,
   MediaState,
@@ -16,6 +19,7 @@ import type {
 } from '../shared/officeTypes';
 import { clampWalkablePosition, isInsideMeetingRoom } from '../shared/floorplan';
 import {
+  playConnectAlertSound,
   playIncomingCallRing,
   playMeetingEnterSound,
   playMeetingLeaveSound,
@@ -47,6 +51,11 @@ export interface OfficeRealtimeState {
   meetingParticipants: OfficeUser[];
   incomingCall: IncomingCallInvite | null;
   activeDirectCall: ActiveDirectCall | null;
+  incomingAlerts: ConnectAlert[];
+  pingedDeskId: string | null;
+  chatMessagesByPeer: Record<string, DirectChatMessage[]>;
+  activeChatPeerId: string | null;
+  unreadChatPeers: Record<string, number>;
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
   mediaState: MediaState;
@@ -63,6 +72,17 @@ export interface OfficeRealtimeState {
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => void;
   endDirectCall: () => void;
+  sendConnectAlert: (
+    targetUserId: string,
+    kind: ConnectAlertKind,
+    targetDeskId?: string | null,
+    note?: string
+  ) => void;
+  respondToAlert: (alert: ConnectAlert, action: 'accepted' | 'declined') => void;
+  dismissAlert: (alertId: string) => void;
+  openDirectChat: (peerUserId: string) => void;
+  closeDirectChat: () => void;
+  sendChatMessage: (peerUserId: string, text: string) => void;
   toggleMic: () => void;
   toggleCamera: () => Promise<void>;
   toggleScreenShare: () => Promise<void>;
@@ -79,6 +99,11 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
 
   const [incomingCall, setIncomingCall] = useState<IncomingCallInvite | null>(null);
   const [activeDirectCall, setActiveDirectCall] = useState<ActiveDirectCall | null>(null);
+  const [incomingAlerts, setIncomingAlerts] = useState<ConnectAlert[]>([]);
+  const [pingedDeskId, setPingedDeskId] = useState<string | null>(null);
+  const [chatMessagesByPeer, setChatMessagesByPeer] = useState<Record<string, DirectChatMessage[]>>({});
+  const [activeChatPeerId, setActiveChatPeerId] = useState<string | null>(null);
+  const [unreadChatPeers, setUnreadChatPeers] = useState<Record<string, number>>({});
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [mediaState, setMediaState] = useState<MediaState>({
@@ -94,6 +119,8 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
   const usersRef = useRef<OfficeUser[]>([]);
   const activeDirectCallRef = useRef<ActiveDirectCall | null>(null);
   const incomingCallRef = useRef<IncomingCallInvite | null>(null);
+  const activeChatPeerRef = useRef<string | null>(null);
+  const pingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
   const mediaStateRef = useRef<MediaState>(mediaState);
@@ -118,6 +145,9 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
   useEffect(() => {
     mediaStateRef.current = mediaState;
   }, [mediaState]);
+  useEffect(() => {
+    activeChatPeerRef.current = activeChatPeerId;
+  }, [activeChatPeerId]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -516,6 +546,7 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
             if (incomingCallRef.current?.fromUserId === msg.userId) {
               setIncomingCall(null);
             }
+            setIncomingAlerts((prev) => prev.filter((a) => a.fromUserId !== msg.userId));
             break;
           }
 
@@ -627,6 +658,56 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
               const list = pendingIceRef.current.get(msg.fromUserId) ?? [];
               list.push(msg.candidate);
               pendingIceRef.current.set(msg.fromUserId, list);
+            }
+            break;
+          }
+
+          case 'alert:received': {
+            playConnectAlertSound();
+            setIncomingAlerts((prev) => {
+              const filtered = prev.filter((a) => a.alertId !== msg.alert.alertId);
+              return [msg.alert, ...filtered].slice(0, 4);
+            });
+            if (msg.alert.targetDeskId) {
+              setPingedDeskId(msg.alert.targetDeskId);
+              if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
+              pingTimerRef.current = setTimeout(() => setPingedDeskId(null), 2600);
+            }
+            break;
+          }
+
+          case 'alert:response': {
+            if (msg.action === 'accepted') {
+              if (msg.kind === 'meeting') {
+                showToast(`${msg.fromName} accepted and is heading to the Meeting Room.`);
+              } else if (msg.kind === 'chat') {
+                showToast(`${msg.fromName} opened your chat.`);
+              } else {
+                showToast(`${msg.fromName} acknowledged your alert.`);
+              }
+            } else {
+              showToast(`${msg.fromName} is busy right now.`);
+            }
+            break;
+          }
+
+          case 'chat:message': {
+            const m = msg.message;
+            const myId = selfIdRef.current;
+            if (!myId) break;
+            const peerId = m.fromUserId === myId ? m.toUserId : m.fromUserId;
+            setChatMessagesByPeer((prev) => {
+              const list = prev[peerId] ?? [];
+              if (list.some((existing) => existing.id === m.id)) return prev;
+              return { ...prev, [peerId]: [...list, m] };
+            });
+            if (m.fromUserId !== myId && activeChatPeerRef.current !== peerId) {
+              playConnectAlertSound();
+              setUnreadChatPeers((prev) => ({
+                ...prev,
+                [peerId]: (prev[peerId] ?? 0) + 1,
+              }));
+              showToast(`New message from ${m.fromName}`);
             }
             break;
           }
@@ -962,6 +1043,79 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     }
   }, [sendWS, showToast]);
 
+  const sendConnectAlert = useCallback(
+    (
+      targetUserId: string,
+      kind: ConnectAlertKind,
+      targetDeskId?: string | null,
+      note?: string
+    ) => {
+      if (!selfIdRef.current || targetUserId === selfIdRef.current) return;
+      const targetUser = usersRef.current.find((u) => u.id === targetUserId);
+      sendWS({
+        type: 'alert:send',
+        toUserId: targetUserId,
+        targetDeskId: targetDeskId ?? targetUser?.deskId ?? null,
+        kind,
+        note,
+      });
+
+      const deskHighlight = targetDeskId ?? targetUser?.deskId ?? null;
+      if (deskHighlight) {
+        setPingedDeskId(deskHighlight);
+        if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
+        pingTimerRef.current = setTimeout(() => setPingedDeskId(null), 2400);
+      }
+
+      if (kind === 'chat') {
+        setActiveChatPeerId(targetUserId);
+        setUnreadChatPeers((prev) => ({ ...prev, [targetUserId]: 0 }));
+        showToast(`Chat alert sent to ${targetUser?.name ?? 'teammate'}.`);
+      } else if (kind === 'meeting') {
+        showToast(`Meeting invite alert sent to ${targetUser?.name ?? 'teammate'}.`);
+      } else {
+        showToast(`Connection alert sent to ${targetUser?.name ?? 'teammate'}.`);
+      }
+    },
+    [sendWS, showToast]
+  );
+
+  const respondToAlert = useCallback(
+    (alert: ConnectAlert, action: 'accepted' | 'declined') => {
+      setIncomingAlerts((prev) => prev.filter((a) => a.alertId !== alert.alertId));
+      sendWS({
+        type: 'alert:respond',
+        toUserId: alert.fromUserId,
+        alertId: alert.alertId,
+        kind: alert.kind,
+        action,
+      });
+    },
+    [sendWS]
+  );
+
+  const dismissAlert = useCallback((alertId: string) => {
+    setIncomingAlerts((prev) => prev.filter((a) => a.alertId !== alertId));
+  }, []);
+
+  const openDirectChat = useCallback((peerUserId: string) => {
+    setActiveChatPeerId(peerUserId);
+    setUnreadChatPeers((prev) => ({ ...prev, [peerUserId]: 0 }));
+  }, []);
+
+  const closeDirectChat = useCallback(() => {
+    setActiveChatPeerId(null);
+  }, []);
+
+  const sendChatMessage = useCallback(
+    (peerUserId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      sendWS({ type: 'chat:send', toUserId: peerUserId, text: clean });
+    },
+    [sendWS]
+  );
+
   const selfUser = users.find((u) => u.id === selfId) ?? null;
   const meetingParticipants = users.filter((u) => u.inMeetingRoom);
 
@@ -977,6 +1131,11 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     meetingParticipants,
     incomingCall,
     activeDirectCall,
+    incomingAlerts,
+    pingedDeskId,
+    chatMessagesByPeer,
+    activeChatPeerId,
+    unreadChatPeers,
     localStream,
     remoteStreams,
     mediaState,
@@ -993,6 +1152,12 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     acceptIncomingCall,
     declineIncomingCall,
     endDirectCall,
+    sendConnectAlert,
+    respondToAlert,
+    dismissAlert,
+    openDirectChat,
+    closeDirectChat,
+    sendChatMessage,
     toggleMic,
     toggleCamera,
     toggleScreenShare,

@@ -7,6 +7,7 @@ import { Check, Copy } from 'lucide-react';
 import { FloorplanCanvas } from './components/FloorplanCanvas';
 import { WorkspaceSidebar, type SidebarTab } from './components/WorkspaceSidebar';
 import { CallOverlay } from './components/CallOverlay';
+import { ConnectAlertCenter } from './components/ConnectAlertCenter';
 import { JoinFlatScreen } from './components/JoinFlatScreen';
 import { useOfficeRealtime, type JoinProfile } from './hooks/useOfficeRealtime';
 import { MEETING_ROOM_SEATS } from './shared/floorplan';
@@ -172,9 +173,15 @@ export default function App() {
           selfId={office.selfId}
           selectedDeskId={selectedDeskId}
           activeCallPeerId={office.activeDirectCall?.peerUserId ?? null}
+          pingedDeskId={office.pingedDeskId}
           walkRequest={walkRequest}
           onSelectDesk={setSelectedDeskId}
           onMoveSelf={office.moveSelf}
+          onClaimDesk={office.claimDesk}
+          onLeaveDesk={office.leaveDesk}
+          onSendAlert={office.sendConnectAlert}
+          onStartCall={office.startDirectCall}
+          onCopyInviteLink={handleCopyInviteLink}
         />
 
         <WorkspaceSidebar
@@ -185,17 +192,38 @@ export default function App() {
           selectedDeskId={selectedDeskId}
           workforcePreset={office.workforcePreset}
           activeCallPeerId={office.activeDirectCall?.peerUserId ?? null}
+          unreadChatPeers={office.unreadChatPeers}
           onSelectDesk={setSelectedDeskId}
           onClaimDesk={office.claimDesk}
           onLeaveDesk={office.leaveDesk}
           onUpdateDesignation={office.updateDeskDesignation}
           onAddDesk={office.addDesk}
           onApplyPreset={office.applyWorkforcePreset}
+          onSendAlert={office.sendConnectAlert}
+          onOpenChat={office.openDirectChat}
           onStartCall={office.startDirectCall}
           onWalkToMeetingRoom={handleWalkToMeetingRoom}
           onLeaveMeetingRoom={handleLeaveMeetingRoom}
         />
       </div>
+
+      {/* Live On-Screen Connection Alerts & 1-on-1 Direct Chat */}
+      <ConnectAlertCenter
+        selfUser={office.selfUser}
+        users={office.users}
+        desks={office.desks}
+        incomingAlerts={office.incomingAlerts}
+        activeChatPeerId={office.activeChatPeerId}
+        chatMessagesByPeer={office.chatMessagesByPeer}
+        activeCallPeerId={office.activeDirectCall?.peerUserId ?? null}
+        onRespondAlert={office.respondToAlert}
+        onDismissAlert={office.dismissAlert}
+        onOpenChat={office.openDirectChat}
+        onCloseChat={office.closeDirectChat}
+        onSendChatMessage={office.sendChatMessage}
+        onStartCall={office.startDirectCall}
+        onWalkToMeetingRoom={handleWalkToMeetingRoom}
+      />
 
       {/* Live Video, Voice & Automatic Meeting Room Call Overlay */}
       <CallOverlay

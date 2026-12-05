@@ -4,18 +4,26 @@
  */
 import React, { useEffect, useState } from 'react';
 import {
+  BellRing,
   Check,
   DoorOpen,
   Edit2,
+  MessageSquare,
   Monitor,
   Phone,
   Plus,
   Search,
   UserCheck,
+  Users,
   Video,
   X,
 } from 'lucide-react';
-import type { CallMediaType, DeskState, OfficeUser } from '../shared/officeTypes';
+import type {
+  CallMediaType,
+  ConnectAlertKind,
+  DeskState,
+  OfficeUser,
+} from '../shared/officeTypes';
 import { WORKFORCE_PRESETS } from '../shared/floorplan';
 
 export type SidebarTab = 'floorplan' | 'directory' | 'workforce' | 'meeting';
@@ -28,12 +36,20 @@ interface WorkspaceSidebarProps {
   selectedDeskId: string | null;
   workforcePreset: string;
   activeCallPeerId: string | null;
+  unreadChatPeers: Record<string, number>;
   onSelectDesk: (deskId: string | null) => void;
   onClaimDesk: (deskId: string) => void;
   onLeaveDesk: () => void;
   onUpdateDesignation: (deskId: string, designation: string) => void;
   onAddDesk: (designation: string) => void;
   onApplyPreset: (presetId: string) => void;
+  onSendAlert: (
+    targetUserId: string,
+    kind: ConnectAlertKind,
+    targetDeskId?: string | null,
+    note?: string
+  ) => void;
+  onOpenChat: (peerUserId: string) => void;
   onStartCall: (targetUserId: string, callType: CallMediaType) => void;
   onWalkToMeetingRoom: () => void;
   onLeaveMeetingRoom: () => void;
@@ -47,12 +63,15 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   selectedDeskId,
   workforcePreset,
   activeCallPeerId,
+  unreadChatPeers,
   onSelectDesk,
   onClaimDesk,
   onLeaveDesk,
   onUpdateDesignation,
   onAddDesk,
   onApplyPreset,
+  onSendAlert,
+  onOpenChat,
   onStartCall,
   onWalkToMeetingRoom,
   onLeaveMeetingRoom,
@@ -209,23 +228,46 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   Stand Up From Desk
                 </button>
               ) : (
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="mt-3 space-y-1.5">
                   <button
-                    onClick={() => onStartCall(selectedOccupant.id, 'video')}
-                    disabled={Boolean(activeCallPeerId)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                    onClick={() => onSendAlert(selectedOccupant.id, 'ping', selectedDesk.id)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors whitespace-nowrap"
                   >
-                    <Video className="w-3.5 h-3.5" />
-                    Video Call
+                    <BellRing className="w-3.5 h-3.5" />
+                    Send Screen Alert
                   </button>
-                  <button
-                    onClick={() => onStartCall(selectedOccupant.id, 'voice')}
-                    disabled={Boolean(activeCallPeerId)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    Voice Call
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => onSendAlert(selectedOccupant.id, 'chat', selectedDesk.id)}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      Want to Chat
+                    </button>
+                    <button
+                      onClick={() => onSendAlert(selectedOccupant.id, 'meeting', selectedDesk.id)}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Meet Invite
+                    </button>
+                    <button
+                      onClick={() => onStartCall(selectedOccupant.id, 'voice')}
+                      disabled={Boolean(activeCallPeerId)}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      Voice Call
+                    </button>
+                    <button
+                      onClick={() => onStartCall(selectedOccupant.id, 'video')}
+                      disabled={Boolean(activeCallPeerId)}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      Video Call
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -463,16 +505,27 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
                         {occupant && !isSelf ? (
                           <div
-                            className="flex items-center gap-1 shrink-0"
+                            className="flex items-center gap-0.5 shrink-0"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
-                              onClick={() => onStartCall(occupant.id, 'video')}
-                              disabled={Boolean(activeCallPeerId)}
-                              className="p-1.5 rounded-md text-teal-700 hover:bg-teal-100/80 disabled:opacity-40 transition-colors"
-                              title={`Video call ${occupant.name}`}
+                              onClick={() => onSendAlert(occupant.id, 'ping', desk.id)}
+                              className="p-1.5 rounded-md text-teal-700 hover:bg-teal-100/80 transition-colors"
+                              title={`Send alert to ${occupant.name}`}
                             >
-                              <Video className="w-3.5 h-3.5" />
+                              <BellRing className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => onOpenChat(occupant.id)}
+                              className="relative p-1.5 rounded-md text-slate-700 hover:bg-slate-200/80 transition-colors"
+                              title={`Chat with ${occupant.name}`}
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              {(unreadChatPeers[occupant.id] ?? 0) > 0 && (
+                                <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-teal-700 text-white text-[9px] font-mono flex items-center justify-center">
+                                  {unreadChatPeers[occupant.id]}
+                                </span>
+                              )}
                             </button>
                             <button
                               onClick={() => onStartCall(occupant.id, 'voice')}
@@ -481,6 +534,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                               title={`Voice call ${occupant.name}`}
                             >
                               <Phone className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => onStartCall(occupant.id, 'video')}
+                              disabled={Boolean(activeCallPeerId)}
+                              className="p-1.5 rounded-md text-slate-700 hover:bg-slate-200/80 disabled:opacity-40 transition-colors"
+                              title={`Video call ${occupant.name}`}
+                            >
+                              <Video className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : !occupant ? (
@@ -514,14 +575,25 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                             </p>
                           </div>
                           {!isSelf && (
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-0.5 shrink-0">
                               <button
-                                onClick={() => onStartCall(u.id, 'video')}
-                                disabled={Boolean(activeCallPeerId)}
-                                className="p-1.5 rounded-md text-teal-700 hover:bg-teal-100/80 disabled:opacity-40 transition-colors"
-                                title={`Video call ${u.name}`}
+                                onClick={() => onSendAlert(u.id, 'ping', null)}
+                                className="p-1.5 rounded-md text-teal-700 hover:bg-teal-100/80 transition-colors"
+                                title={`Send alert to ${u.name}`}
                               >
-                                <Video className="w-3.5 h-3.5" />
+                                <BellRing className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => onOpenChat(u.id)}
+                                className="relative p-1.5 rounded-md text-slate-700 hover:bg-slate-200/80 transition-colors"
+                                title={`Chat with ${u.name}`}
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                {(unreadChatPeers[u.id] ?? 0) > 0 && (
+                                  <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-teal-700 text-white text-[9px] font-mono flex items-center justify-center">
+                                    {unreadChatPeers[u.id]}
+                                  </span>
+                                )}
                               </button>
                               <button
                                 onClick={() => onStartCall(u.id, 'voice')}
@@ -530,6 +602,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                                 title={`Voice call ${u.name}`}
                               >
                                 <Phone className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => onStartCall(u.id, 'video')}
+                                disabled={Boolean(activeCallPeerId)}
+                                className="p-1.5 rounded-md text-slate-700 hover:bg-slate-200/80 disabled:opacity-40 transition-colors"
+                                title={`Video call ${u.name}`}
+                              >
+                                <Video className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           )}

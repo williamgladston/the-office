@@ -64,6 +64,29 @@ export interface ActiveDirectCall {
   startedAt: number | null;
 }
 
+export type ConnectAlertKind = 'ping' | 'chat' | 'meeting';
+
+export interface ConnectAlert {
+  alertId: string;
+  fromUserId: string;
+  fromName: string;
+  fromDesignation: string;
+  fromColor: string;
+  targetDeskId: string | null;
+  kind: ConnectAlertKind;
+  note?: string;
+  createdAt: number;
+}
+
+export interface DirectChatMessage {
+  id: string;
+  fromUserId: string;
+  fromName: string;
+  toUserId: string;
+  text: string;
+  timestamp: number;
+}
+
 export interface RoomSnapshot {
   roomId: string;
   workforcePreset: string;
@@ -154,6 +177,25 @@ export type ClientMessage =
       context: 'direct' | 'meeting';
       callId?: string;
       candidate: RTCIceCandidateInit;
+    }
+  | {
+      type: 'alert:send';
+      toUserId: string;
+      targetDeskId?: string | null;
+      kind: ConnectAlertKind;
+      note?: string;
+    }
+  | {
+      type: 'alert:respond';
+      toUserId: string;
+      alertId: string;
+      kind: ConnectAlertKind;
+      action: 'accepted' | 'declined';
+    }
+  | {
+      type: 'chat:send';
+      toUserId: string;
+      text: string;
     };
 
 // Server -> Client messages
@@ -240,6 +282,22 @@ export type ServerMessage =
       context: 'direct' | 'meeting';
       callId?: string;
       candidate: RTCIceCandidateInit;
+    }
+  | {
+      type: 'alert:received';
+      alert: ConnectAlert;
+    }
+  | {
+      type: 'alert:response';
+      fromUserId: string;
+      fromName: string;
+      alertId: string;
+      kind: ConnectAlertKind;
+      action: 'accepted' | 'declined';
+    }
+  | {
+      type: 'chat:message';
+      message: DirectChatMessage;
     }
   | {
       type: 'error';

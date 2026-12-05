@@ -800,6 +800,72 @@ async function startServer() {
           });
           break;
         }
+
+        case "alert:send": {
+          const targetUser = room.users.get(msg.toUserId);
+          const targetSocket = room.sockets.get(msg.toUserId);
+          if (!targetUser || !targetSocket) {
+            sendToSocket(ws, {
+              type: "error",
+              message: "That teammate is no longer connected.",
+            });
+            return;
+          }
+          const senderDesk = room.desks.find((d) => d.id === user.deskId);
+          const kind =
+            msg.kind === "chat" || msg.kind === "meeting" ? msg.kind : "ping";
+          const safeNote =
+            typeof msg.note === "string" ? msg.note.trim().slice(0, 140) : undefined;
+          sendToSocket(targetSocket, {
+            type: "alert:received",
+            alert: {
+              alertId: `alert-${crypto.randomUUID().slice(0, 8)}`,
+              fromUserId: user.id,
+              fromName: user.name,
+              fromDesignation: senderDesk?.designation ?? "Studio Floor",
+              fromColor: user.avatarColor,
+              targetDeskId: msg.targetDeskId ?? targetUser.deskId ?? null,
+              kind,
+              note: safeNote || undefined,
+              createdAt: Date.now(),
+            },
+          });
+          break;
+        }
+
+        case "alert:respond": {
+          const targetSocket = room.sockets.get(msg.toUserId);
+          if (!targetSocket) return;
+          sendToSocket(targetSocket, {
+            type: "alert:response",
+            fromUserId: user.id,
+            fromName: user.name,
+            alertId: msg.alertId,
+            kind: msg.kind,
+            action: msg.action === "accepted" ? "accepted" : "declined",
+          });
+          break;
+        }
+
+        case "chat:send": {
+          const targetSocket = room.sockets.get(msg.toUserId);
+          const targetUser = room.users.get(msg.toUserId);
+          const cleanText =
+            typeof msg.text === "string" ? msg.text.trim().slice(0, 500) : "";
+          if (!cleanText || !targetUser || !targetSocket) return;
+
+          const chatMsg = {
+            id: `msg-${crypto.randomUUID().slice(0, 10)}`,
+            fromUserId: user.id,
+            fromName: user.name,
+            toUserId: targetUser.id,
+            text: cleanText,
+            timestamp: Date.now(),
+          };
+          sendToSocket(ws, { type: "chat:message", message: chatMsg });
+          sendToSocket(targetSocket, { type: "chat:message", message: chatMsg });
+          break;
+        }
       }
     });
 

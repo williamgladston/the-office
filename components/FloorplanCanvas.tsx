@@ -3,7 +3,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { useEffect, useRef, useState } from 'react';
-import type { DeskState, FacingDirection, OfficeUser } from '../shared/officeTypes';
+import {
+  BellRing,
+  Copy,
+  MessageSquare,
+  Phone,
+  UserCheck,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import type {
+  CallMediaType,
+  ConnectAlertKind,
+  DeskState,
+  FacingDirection,
+  OfficeUser,
+} from '../shared/officeTypes';
 import {
   FLAT_BOUNDS,
   FOYER_ZONE,
@@ -26,9 +42,20 @@ interface FloorplanCanvasProps {
   selfId: string | null;
   selectedDeskId: string | null;
   activeCallPeerId: string | null;
+  pingedDeskId: string | null;
   walkRequest: { x: number; y: number; seq: number } | null;
   onSelectDesk: (deskId: string | null) => void;
   onMoveSelf: (x: number, y: number, facing: FacingDirection) => void;
+  onClaimDesk: (deskId: string) => void;
+  onLeaveDesk: () => void;
+  onSendAlert: (
+    targetUserId: string,
+    kind: ConnectAlertKind,
+    targetDeskId?: string | null,
+    note?: string
+  ) => void;
+  onStartCall: (targetUserId: string, callType: CallMediaType) => void;
+  onCopyInviteLink: () => void;
 }
 
 interface Waypoint {
@@ -77,14 +104,21 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   selfId,
   selectedDeskId,
   activeCallPeerId,
+  pingedDeskId,
   walkRequest,
   onSelectDesk,
   onMoveSelf,
+  onClaimDesk,
+  onLeaveDesk,
+  onSendAlert,
+  onStartCall,
+  onCopyInviteLink,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredDeskId, setHoveredDeskId] = useState<string | null>(null);
   const [hoverZoneLabel, setHoverZoneLabel] = useState<string | null>(null);
+  const [quickNote, setQuickNote] = useState('');
 
   // Mutable refs for 60fps loop without React re-render overhead
   const desksRef = useRef(desks);
@@ -93,6 +127,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const selectedDeskRef = useRef(selectedDeskId);
   const hoveredDeskRef = useRef(hoveredDeskId);
   const activeCallPeerRef = useRef(activeCallPeerId);
+  const pingedDeskRef = useRef(pingedDeskId);
   const onMoveSelfRef = useRef(onMoveSelf);
 
   // Smooth local avatar physics + remote avatar interpolation
@@ -132,6 +167,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   useEffect(() => {
     activeCallPeerRef.current = activeCallPeerId;
   }, [activeCallPeerId]);
+  useEffect(() => {
+    pingedDeskRef.current = pingedDeskId;
+  }, [pingedDeskId]);
+  useEffect(() => {
+    setQuickNote('');
+  }, [selectedDeskId]);
   useEffect(() => {
     onMoveSelfRef.current = onMoveSelf;
   }, [onMoveSelf]);
@@ -496,7 +537,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
       ctx.fillStyle = 'rgba(71, 85, 105, 0.72)';
       ctx.textAlign = 'left';
-      ctx.fillText('OPEN STUDIO FLOOR', 66, 76);
+      ctx.fillText('OPEN STUDIO FLOOR', 66, 66);
       ctx.fillText('KITCHENETTE', 66, 526);
       ctx.fillText('LOUNGE', 412, 526);
       ctx.fillText('QUIET ALCOVE', 782, 492);
@@ -641,35 +682,6 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      // Potted indoor plants (architectural greenery accents)
-      const drawPlant = (px: number, py: number, radius = 15) => {
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fillStyle = '#C8A882';
-        ctx.fill();
-        ctx.fillStyle = '#2F6F55';
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          ctx.beginPath();
-          ctx.ellipse(Math.cos(a) * 6, Math.sin(a) * 6, radius * 0.56, radius * 0.28, a, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.beginPath();
-        ctx.arc(0, 0, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#1E4E3A';
-        ctx.fill();
-        ctx.restore();
-      };
-
-      drawPlant(72, 68, 14);
-      drawPlant(726, 74, 15);
-      drawPlant(794, 78, 14);
-      drawPlant(1122, 424, 15);
-      drawPlant(722, 678, 16);
-      drawPlant(1120, 676, 15);
-
       // --- 9. Workstation PCs (Clickable Desks with Designations) ---
       const activeCallPeer = activeCallPeerRef.current;
 
@@ -681,6 +693,26 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         const isSelected = selectedDeskRef.current === desk.id;
         const isHovered = hoveredDeskRef.current === desk.id;
         const isOnCallWithPeer = Boolean(occupant && occupant.id === activeCallPeer);
+        const isPinged = pingedDeskRef.current === desk.id;
+
+        // Animated ping beacon when an alert is sent to/from this PC
+        if (isPinged) {
+          const pulse = ((now % 900) / 900);
+          const expand = 8 + pulse * 18;
+          ctx.save();
+          roundedRectPath(
+            ctx,
+            desk.x - expand,
+            desk.y - expand,
+            desk.width + expand * 2,
+            desk.height + expand * 2,
+            14
+          );
+          ctx.strokeStyle = `rgba(15, 118, 110, ${(1 - pulse) * 0.85})`;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Selection / hover halo around clickable PC workstation
         if (isSelected || isHovered || isOnCallWithPeer) {
@@ -976,30 +1008,207 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const selectedDesk = desks.find((d) => d.id === selectedDeskId && d.active) ?? null;
+  const selectedOccupant = selectedDesk?.occupantId
+    ? users.find((u) => u.id === selectedDesk.occupantId) ?? null
+    : null;
+  const isOwnSelectedDesk = Boolean(selectedOccupant && selectedOccupant.id === selfId);
+
+  // Position popover neatly beside the clicked PC desk without clipping out of bounds
+  const popoverStyle = selectedDesk
+    ? (() => {
+        const cxPct = ((selectedDesk.x + selectedDesk.width / 2) / WORLD_WIDTH) * 100;
+        const cyPct = ((selectedDesk.y + selectedDesk.height / 2) / WORLD_HEIGHT) * 100;
+        const placeLeft = cxPct > 56;
+        const placeAbove = cyPct > 58;
+        return {
+          left: `${Math.min(Math.max(cxPct + (placeLeft ? -2 : 2), 6), 94)}%`,
+          top: `${Math.min(Math.max(cyPct, 10), 90)}%`,
+          transform: `translate(${placeLeft ? '-100%' : '0%'}, ${placeAbove ? '-85%' : '-15%'})`,
+        };
+      })()
+    : undefined;
+
+  const triggerAlert = (kind: ConnectAlertKind) => {
+    if (!selectedDesk || !selectedOccupant || isOwnSelectedDesk) return;
+    onSendAlert(selectedOccupant.id, kind, selectedDesk.id, quickNote.trim() || undefined);
+    setQuickNote('');
+    onSelectDesk(null);
+  };
+
   return (
     <div
       ref={containerRef}
       className="relative flex-1 min-h-0 flex items-center justify-center bg-[#EEF2F6] p-4 select-none overflow-hidden"
     >
       <div className="relative w-full h-full flex items-center justify-center">
-        <canvas
-          ref={canvasRef}
-          onMouseMove={handleCanvasMouseMove}
-          onMouseLeave={() => {
-            setHoveredDeskId(null);
-            setHoverZoneLabel(null);
-          }}
-          onClick={handleCanvasClick}
-          className={`max-w-full max-h-full aspect-[1200/760] rounded-lg ${
-            hoveredDeskId ? 'cursor-pointer' : 'cursor-crosshair'
-          }`}
-        />
+        <div className="relative max-w-full max-h-full aspect-[1200/760]">
+          <canvas
+            ref={canvasRef}
+            onMouseMove={handleCanvasMouseMove}
+            onMouseLeave={() => {
+              setHoveredDeskId(null);
+              setHoverZoneLabel(null);
+            }}
+            onClick={handleCanvasClick}
+            className={`w-full h-full block rounded-lg ${
+              hoveredDeskId ? 'cursor-pointer' : 'cursor-crosshair'
+            }`}
+          />
+
+          {/* Floating PC Connect Popover anchored directly next to the clicked table */}
+          {selectedDesk && popoverStyle && (
+            <div
+              style={popoverStyle}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute z-20 w-72 rounded-xl bg-white border border-slate-200 shadow-xl p-3.5 text-left"
+            >
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-mono text-slate-500">
+                    {selectedDesk.code}
+                    {' · '}
+                    {selectedOccupant
+                      ? isOwnSelectedDesk
+                        ? 'Your PC'
+                        : selectedOccupant.name
+                      : 'Open PC'}
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 truncate mt-0.5">
+                    {selectedDesk.designation}
+                  </p>
+                </div>
+                <button
+                  onClick={() => onSelectDesk(null)}
+                  className="p-1 rounded text-slate-400 hover:text-slate-700 transition-colors shrink-0"
+                  title="Close"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {isOwnSelectedDesk ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-xs text-slate-500">
+                    You are currently seated at this workstation.
+                  </p>
+                  <button
+                    onClick={() => {
+                      onLeaveDesk();
+                      onSelectDesk(null);
+                    }}
+                    className="w-full px-3 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+                  >
+                    Stand Up From Desk
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-2.5 space-y-2.5">
+                  {selectedOccupant ? (
+                    <input
+                      type="text"
+                      value={quickNote}
+                      onChange={(e) => setQuickNote(e.target.value)}
+                      maxLength={140}
+                      placeholder={`Quick note for ${selectedOccupant.name} (optional)...`}
+                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-700"
+                    />
+                  ) : (
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      No teammate is seated here yet. Share the invite link or sit at this PC to claim it.
+                    </p>
+                  )}
+
+                  {/* Connect Options shown clearly for any PC other than your own */}
+                  <div className="space-y-1.5">
+                    <button
+                      onClick={() => triggerAlert('ping')}
+                      disabled={!selectedOccupant}
+                      className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <BellRing className="w-3.5 h-3.5 shrink-0" />
+                      Send Screen Alert
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        onClick={() => triggerAlert('chat')}
+                        disabled={!selectedOccupant}
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-45 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                        Want to Chat
+                      </button>
+
+                      <button
+                        onClick={() => triggerAlert('meeting')}
+                        disabled={!selectedOccupant}
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-45 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Users className="w-3.5 h-3.5 shrink-0" />
+                        Meeting Invite
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          if (!selectedOccupant) return;
+                          onStartCall(selectedOccupant.id, 'voice');
+                          onSelectDesk(null);
+                        }}
+                        disabled={!selectedOccupant || Boolean(activeCallPeerId)}
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-45 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Phone className="w-3.5 h-3.5 shrink-0" />
+                        Voice Call
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          if (!selectedOccupant) return;
+                          onStartCall(selectedOccupant.id, 'video');
+                          onSelectDesk(null);
+                        }}
+                        disabled={!selectedOccupant || Boolean(activeCallPeerId)}
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-45 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Video className="w-3.5 h-3.5 shrink-0" />
+                        Video Call
+                      </button>
+                    </div>
+                  </div>
+
+                  {!selectedOccupant && (
+                    <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
+                      <button
+                        onClick={() => {
+                          onClaimDesk(selectedDesk.id);
+                          onSelectDesk(null);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Sit Here
+                      </button>
+                      <button
+                        onClick={onCopyInviteLink}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Invite Team
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Quiet contextual spatial hint in bottom-left of floorplan */}
         <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded-md bg-white/95 border border-slate-200 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
-          <span>Click any PC desk to call or assign</span>
+          <span>Click any teammate’s PC to alert, chat, meet, or call</span>
           <span aria-hidden="true" className="text-slate-300">·</span>
-          <span>Click floor or use WASD to walk</span>
+          <span>Click floor or WASD to walk</span>
           {hoverZoneLabel && (
             <>
               <span aria-hidden="true" className="text-slate-300">·</span>
