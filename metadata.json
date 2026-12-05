@@ -1,0 +1,11 @@
+{
+  "name": "the office",
+  "description": "virtual office\n",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

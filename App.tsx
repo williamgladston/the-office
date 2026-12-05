@@ -1,0 +1,241 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { FloorplanCanvas } from './components/FloorplanCanvas';
+import { WorkspaceSidebar, type SidebarTab } from './components/WorkspaceSidebar';
+import { CallOverlay } from './components/CallOverlay';
+import { JoinFlatScreen } from './components/JoinFlatScreen';
+import { useOfficeRealtime, type JoinProfile } from './hooks/useOfficeRealtime';
+import { MEETING_ROOM_SEATS } from './shared/floorplan';
+
+function getInitialRoomFromUrl(): string {
+  if (typeof window === 'undefined') return 'main-flat';
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('room')?.trim();
+  if (raw && /^[a-zA-Z0-9_-]{1,40}$/.test(raw)) {
+    return raw;
+  }
+  return 'main-flat';
+}
+
+export default function App() {
+  const [joinProfile, setJoinProfile] = useState<JoinProfile | null>(null);
+  const [pendingInitialPreset, setPendingInitialPreset] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<SidebarTab>('floorplan');
+  const [selectedDeskId, setSelectedDeskId] = useState<string | null>(null);
+  const [walkRequest, setWalkRequest] = useState<{ x: number; y: number; seq: number } | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const appliedPresetRef = useRef(false);
+  const office = useOfficeRealtime(joinProfile);
+
+  // Apply chosen workforce preset when entering an otherwise empty flat
+  useEffect(() => {
+    if (
+      pendingInitialPreset &&
+      office.connected &&
+      office.selfId &&
+      !appliedPresetRef.current
+    ) {
+      appliedPresetRef.current = true;
+      if (office.users.length <= 1 && pendingInitialPreset !== office.workforcePreset) {
+        office.applyWorkforcePreset(pendingInitialPreset);
+      }
+      setPendingInitialPreset(null);
+    }
+  }, [office, pendingInitialPreset]);
+
+  const handleJoin = (profile: JoinProfile, initialPresetId: string) => {
+    appliedPresetRef.current = false;
+    setPendingInitialPreset(initialPresetId);
+    setJoinProfile(profile);
+
+    // Sync URL room query param cleanly without reloading
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', profile.roomId);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history restrictions
+    }
+  };
+
+  const handleCopyInviteLink = async () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', office.roomId);
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2200);
+    } catch {
+      setCopiedInvite(false);
+    }
+  };
+
+  const handleWalkToMeetingRoom = () => {
+    const seatIdx = office.meetingParticipants.length % MEETING_ROOM_SEATS.length;
+    const seat = MEETING_ROOM_SEATS[seatIdx];
+    setSelectedDeskId(null);
+    setWalkRequest((prev) => ({
+      x: seat.x,
+      y: seat.y,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  };
+
+  const handleLeaveMeetingRoom = () => {
+    // Walk cleanly back out through the doorway onto the studio floor
+    setWalkRequest((prev) => ({
+      x: 690,
+      y: 252,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  };
+
+  if (!joinProfile) {
+    return (
+      <JoinFlatScreen
+        initialRoomId={getInitialRoomFromUrl()}
+        onJoin={handleJoin}
+      />
+    );
+  }
+
+  const navItems: Array<{ id: SidebarTab; label: string }> = [
+    { id: 'floorplan', label: 'Floorplan' },
+    { id: 'directory', label: 'Directory' },
+    { id: 'workforce', label: 'Workforce' },
+    { id: 'meeting', label: 'Meeting Room' },
+  ];
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="h-14 shrink-0 px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-8">
+        {/* Zone 1: Single text wordmark */}
+        <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          the office
+        </span>
+
+        {/* Zone 2: 4 concise single-line nav links */}
+        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`relative py-4 transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'text-teal-800 font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span className="absolute inset-x-0 bottom-0 h-0.5 bg-teal-700" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Single primary action */}
+        <div className="flex items-center shrink-0">
+          <button
+            onClick={handleCopyInviteLink}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            {copiedInvite ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                Invite Link Copied
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                Copy Invite Link
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main 2D Top-Down Flat Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <FloorplanCanvas
+          desks={office.desks}
+          users={office.users}
+          selfId={office.selfId}
+          selectedDeskId={selectedDeskId}
+          activeCallPeerId={office.activeDirectCall?.peerUserId ?? null}
+          walkRequest={walkRequest}
+          onSelectDesk={setSelectedDeskId}
+          onMoveSelf={office.moveSelf}
+        />
+
+        <WorkspaceSidebar
+          activeTab={activeTab}
+          desks={office.desks}
+          users={office.users}
+          selfUser={office.selfUser}
+          selectedDeskId={selectedDeskId}
+          workforcePreset={office.workforcePreset}
+          activeCallPeerId={office.activeDirectCall?.peerUserId ?? null}
+          onSelectDesk={setSelectedDeskId}
+          onClaimDesk={office.claimDesk}
+          onLeaveDesk={office.leaveDesk}
+          onUpdateDesignation={office.updateDeskDesignation}
+          onAddDesk={office.addDesk}
+          onApplyPreset={office.applyWorkforcePreset}
+          onStartCall={office.startDirectCall}
+          onWalkToMeetingRoom={handleWalkToMeetingRoom}
+          onLeaveMeetingRoom={handleLeaveMeetingRoom}
+        />
+      </div>
+
+      {/* Live Video, Voice & Automatic Meeting Room Call Overlay */}
+      <CallOverlay
+        selfUser={office.selfUser}
+        users={office.users}
+        desks={office.desks}
+        meetingParticipants={office.meetingParticipants}
+        incomingCall={office.incomingCall}
+        activeDirectCall={office.activeDirectCall}
+        localStream={office.localStream}
+        remoteStreams={office.remoteStreams}
+        mediaState={office.mediaState}
+        mediaNotice={office.mediaNotice}
+        onAcceptCall={office.acceptIncomingCall}
+        onDeclineCall={office.declineIncomingCall}
+        onEndCall={office.endDirectCall}
+        onLeaveMeetingRoom={handleLeaveMeetingRoom}
+        onToggleMic={office.toggleMic}
+        onToggleCamera={office.toggleCamera}
+        onToggleScreenShare={office.toggleScreenShare}
+      />
+
+      {/* Quiet Reconnecting or Toast Feedback Banner */}
+      {(office.reconnecting || office.toastMessage) && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-medium shadow-lg flex items-center gap-3">
+          <span>
+            {office.reconnecting
+              ? 'Connection interrupted — reconnecting to flat...'
+              : office.toastMessage}
+          </span>
+          {!office.reconnecting && office.toastMessage && (
+            <button
+              onClick={office.dismissToast}
+              className="text-slate-400 hover:text-white transition-colors"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
