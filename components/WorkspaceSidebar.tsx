@@ -22,14 +22,17 @@ import type {
   CallMediaType,
   ConnectAlertKind,
   DeskState,
+  FloorMapId,
   OfficeUser,
 } from '../shared/officeTypes';
 import { WORKFORCE_PRESETS } from '../shared/floorplan';
+import { FloorMapSelector } from './FloorMapSelector';
 
 export type SidebarTab = 'floorplan' | 'directory' | 'workforce' | 'meeting';
 
 interface WorkspaceSidebarProps {
   activeTab: SidebarTab;
+  floorMapId: FloorMapId;
   desks: DeskState[];
   users: OfficeUser[];
   selfUser: OfficeUser | null;
@@ -43,6 +46,7 @@ interface WorkspaceSidebarProps {
   onUpdateDesignation: (deskId: string, designation: string) => void;
   onAddDesk: (designation: string) => void;
   onApplyPreset: (presetId: string) => void;
+  onChangeFloorMap: (floorMapId: FloorMapId) => void;
   onSendAlert: (
     targetUserId: string,
     kind: ConnectAlertKind,
@@ -57,6 +61,7 @@ interface WorkspaceSidebarProps {
 
 export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   activeTab,
+  floorMapId,
   desks,
   users,
   selfUser,
@@ -70,6 +75,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onUpdateDesignation,
   onAddDesk,
   onApplyPreset,
+  onChangeFloorMap,
   onSendAlert,
   onOpenChat,
   onStartCall,
@@ -130,7 +136,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   });
 
   return (
-    <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0">
+    <aside className="w-full lg:w-80 xl:w-[340px] shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col lg:min-h-0 lg:overflow-hidden">
       {/* Selected PC Inspector (Always prioritized when a user clicks a PC side on the 2D flat) */}
       {selectedDesk && (
         <div className="p-4 border-b border-slate-200 bg-slate-50/70">
@@ -292,6 +298,19 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
         {activeTab === 'workforce' && (
           <div className="space-y-5">
+            <div className="pb-4 border-b border-slate-200">
+              <FloorMapSelector
+                value={floorMapId}
+                onChange={onChangeFloorMap}
+                label="Room Floor Map"
+                compact
+                previewSide="left"
+              />
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                Switching maps updates the live floorplan for everyone in this room.
+              </p>
+            </div>
+
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Workforce Templates</h3>
               <p className="text-xs text-slate-500 mt-1">
@@ -421,6 +440,19 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
         {(activeTab === 'floorplan' || activeTab === 'directory') && (
           <div className="space-y-4">
+            {/* Live Floor Map Switcher with Hover Preview Pop-Up */}
+            {activeTab === 'floorplan' && (
+              <div className="pb-4 border-b border-slate-200">
+                <FloorMapSelector
+                  value={floorMapId}
+                  onChange={onChangeFloorMap}
+                  label="Office Floor Map"
+                  compact
+                  previewSide="left"
+                />
+              </div>
+            )}
+
             {/* Quick Meeting Room Shortcut */}
             <div className="pb-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="min-w-0">

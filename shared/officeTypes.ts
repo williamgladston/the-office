@@ -6,6 +6,7 @@
 export type UserPresenceStatus = 'available' | 'in-call' | 'in-meeting';
 export type CallMediaType = 'video' | 'voice';
 export type FacingDirection = 'up' | 'down' | 'left' | 'right';
+export type FloorMapId = 'studio-flat' | 'game-hq' | 'executive-loft';
 
 export interface MediaState {
   audio: boolean;
@@ -89,6 +90,7 @@ export interface DirectChatMessage {
 
 export interface RoomSnapshot {
   roomId: string;
+  floorMapId: FloorMapId;
   workforcePreset: string;
   desks: DeskState[];
   users: OfficeUser[];
@@ -101,6 +103,7 @@ export type ClientMessage =
       roomId: string;
       name: string;
       avatarColor: string;
+      floorMapId?: FloorMapId;
       preferredDeskId?: string | null;
     }
   | {
@@ -128,6 +131,10 @@ export type ClientMessage =
   | {
       type: 'desk:apply-preset';
       presetId: string;
+    }
+  | {
+      type: 'room:change-floor-map';
+      floorMapId: FloorMapId;
     }
   | {
       type: 'user:media-state';
@@ -235,6 +242,12 @@ export type ServerMessage =
       type: 'room:desks-synced';
       workforcePreset: string;
       desks: DeskState[];
+    }
+  | {
+      type: 'room:map-changed';
+      floorMapId: FloorMapId;
+      desks: DeskState[];
+      users: OfficeUser[];
     }
   | {
       type: 'call:incoming';

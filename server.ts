@@ -13,17 +13,22 @@ import { GoogleGenAI } from "@google/genai";
 import type {
   ClientMessage,
   DeskState,
+  FloorMapId,
   OfficeUser,
   RoomSnapshot,
   ServerMessage,
 } from "./shared/officeTypes";
 import {
   AVATAR_COLORS,
+  DEFAULT_FLOOR_MAP_ID,
   WORKFORCE_PRESETS,
   clampWalkablePosition,
   createInitialDesks,
+  getFloorMap,
   getSpawnPosition,
   isInsideMeetingRoom,
+  isValidFloorMapId,
+  remapDesksToFloorMap,
 } from "./shared/floorplan";
 
 class BoundedMap<K, V> extends Map<K, V> {
@@ -369,6 +374,7 @@ async function startServer() {
   // --- Authoritative Virtual Office Real-Time Hub ---
   interface OfficeRoom {
     roomId: string;
+    floorMapId: FloorMapId;
     workforcePreset: string;
     desks: DeskState[];
     users: Map<string, OfficeUser>;
@@ -378,22 +384,30 @@ async function startServer() {
 
   const rooms = new Map<string, OfficeRoom>();
 
-  function getOrCreateRoom(rawRoomId: string): OfficeRoom {
+  function getOrCreateRoom(rawRoomId: string, requestedMapId?: FloorMapId): OfficeRoom {
     const cleanId =
       typeof rawRoomId === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(rawRoomId.trim())
         ? rawRoomId.trim()
         : "main-flat";
+    const safeMapId: FloorMapId = isValidFloorMapId(requestedMapId)
+      ? requestedMapId
+      : DEFAULT_FLOOR_MAP_ID;
     let room = rooms.get(cleanId);
     if (!room) {
       room = {
         roomId: cleanId,
+        floorMapId: safeMapId,
         workforcePreset: "tech-product",
-        desks: createInitialDesks("tech-product"),
+        desks: createInitialDesks("tech-product", safeMapId),
         users: new Map(),
         sockets: new Map(),
         activeCalls: new Map(),
       };
       rooms.set(cleanId, room);
+    } else if (room.users.size === 0 && requestedMapId && isValidFloorMapId(requestedMapId) && room.floorMapId !== requestedMapId) {
+      // If an empty default room is entered with a newly chosen floor map, apply it cleanly
+      room.floorMapId = requestedMapId;
+      room.desks = remapDesksToFloorMap(room.desks, requestedMapId);
     }
     return room;
   }
@@ -417,6 +431,7 @@ async function startServer() {
   function buildSnapshot(room: OfficeRoom): RoomSnapshot {
     return {
       roomId: room.roomId,
+      floorMapId: room.floorMapId,
       workforcePreset: room.workforcePreset,
       desks: room.desks,
       users: Array.from(room.users.values()),
@@ -450,7 +465,8 @@ async function startServer() {
           handleDisconnect(currentRoom, userId);
         }
 
-        const room = getOrCreateRoom(msg.roomId);
+        const requestedMap = isValidFloorMapId(msg.floorMapId) ? msg.floorMapId : undefined;
+        const room = getOrCreateRoom(msg.roomId, requestedMap);
         const newId = crypto.randomUUID().slice(0, 12);
         const safeName =
           typeof msg.name === "string" && msg.name.trim().length > 0
@@ -461,7 +477,7 @@ async function startServer() {
             ? msg.avatarColor
             : AVATAR_COLORS[room.users.size % AVATAR_COLORS.length];
 
-        let spawn = getSpawnPosition(room.users.size);
+        let spawn = getSpawnPosition(room.users.size, room.floorMapId);
         let claimedDesk: DeskState | undefined;
 
         if (msg.preferredDeskId) {
@@ -490,7 +506,7 @@ async function startServer() {
           y: spawn.y,
           facing: claimedDesk ? claimedDesk.facing : "up",
           deskId: claimedDesk ? claimedDesk.id : null,
-          inMeetingRoom: isInsideMeetingRoom(spawn.x, spawn.y),
+          inMeetingRoom: isInsideMeetingRoom(spawn.x, spawn.y, room.floorMapId),
           status: "available",
           mediaState: { audio: true, video: true, screenSharing: false },
         };
@@ -521,7 +537,7 @@ async function startServer() {
       switch (msg.type) {
         case "user:move": {
           if (typeof msg.x !== "number" || typeof msg.y !== "number") return;
-          const clamped = clampWalkablePosition(user.x, user.y, msg.x, msg.y);
+          const clamped = clampWalkablePosition(user.x, user.y, msg.x, msg.y, room.floorMapId);
           user.x = Math.round(clamped.x);
           user.y = Math.round(clamped.y);
           if (
@@ -546,7 +562,7 @@ async function startServer() {
             }
           }
 
-          const nowInMeeting = isInsideMeetingRoom(user.x, user.y);
+          const nowInMeeting = isInsideMeetingRoom(user.x, user.y, room.floorMapId);
           user.inMeetingRoom = nowInMeeting;
           user.status = computeUserStatus(room, user);
 
@@ -662,6 +678,55 @@ async function startServer() {
             type: "room:desks-synced",
             workforcePreset: room.workforcePreset,
             desks: room.desks,
+          });
+          break;
+        }
+
+        case "room:change-floor-map": {
+          if (!isValidFloorMapId(msg.floorMapId)) return;
+          if (room.floorMapId === msg.floorMapId) return;
+
+          room.floorMapId = msg.floorMapId;
+          room.desks = remapDesksToFloorMap(room.desks, msg.floorMapId);
+
+          const nextMap = getFloorMap(msg.floorMapId);
+          let meetingIdx = 0;
+          let walkIdx = 0;
+
+          for (const u of room.users.values()) {
+            if (u.deskId) {
+              const mappedDesk = room.desks.find((d) => d.id === u.deskId);
+              if (mappedDesk) {
+                u.x = mappedDesk.seatX;
+                u.y = mappedDesk.seatY;
+                u.facing = mappedDesk.facing;
+                u.inMeetingRoom = false;
+                u.status = computeUserStatus(room, u);
+                continue;
+              }
+            }
+            if (u.inMeetingRoom) {
+              const seat = nextMap.meetingRoomSeats[meetingIdx % nextMap.meetingRoomSeats.length];
+              meetingIdx += 1;
+              u.x = seat.x;
+              u.y = seat.y;
+              u.inMeetingRoom = true;
+              u.status = computeUserStatus(room, u);
+            } else {
+              const pos = getSpawnPosition(walkIdx, msg.floorMapId);
+              walkIdx += 1;
+              u.x = pos.x;
+              u.y = pos.y;
+              u.inMeetingRoom = isInsideMeetingRoom(u.x, u.y, msg.floorMapId);
+              u.status = computeUserStatus(room, u);
+            }
+          }
+
+          broadcastRoom(room, {
+            type: "room:map-changed",
+            floorMapId: room.floorMapId,
+            desks: room.desks,
+            users: Array.from(room.users.values()),
           });
           break;
         }

@@ -12,12 +12,18 @@ import type {
   DeskState,
   DirectChatMessage,
   FacingDirection,
+  FloorMapId,
   IncomingCallInvite,
   MediaState,
   OfficeUser,
   ServerMessage,
 } from '../shared/officeTypes';
-import { clampWalkablePosition, isInsideMeetingRoom } from '../shared/floorplan';
+import {
+  DEFAULT_FLOOR_MAP_ID,
+  clampWalkablePosition,
+  getFloorMap,
+  isInsideMeetingRoom,
+} from '../shared/floorplan';
 import {
   playConnectAlertSound,
   playIncomingCallRing,
@@ -36,6 +42,7 @@ export interface JoinProfile {
   roomId: string;
   name: string;
   avatarColor: string;
+  floorMapId: FloorMapId;
   preferredDeskId?: string | null;
 }
 
@@ -44,6 +51,7 @@ export interface OfficeRealtimeState {
   reconnecting: boolean;
   selfId: string | null;
   roomId: string;
+  floorMapId: FloorMapId;
   workforcePreset: string;
   desks: DeskState[];
   users: OfficeUser[];
@@ -68,6 +76,7 @@ export interface OfficeRealtimeState {
   updateDeskDesignation: (deskId: string, designation: string) => void;
   addDesk: (designation: string) => void;
   applyWorkforcePreset: (presetId: string) => void;
+  changeFloorMap: (floorMapId: FloorMapId) => void;
   startDirectCall: (targetUserId: string, callType: CallMediaType) => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => void;
@@ -93,6 +102,9 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
   const [reconnecting, setReconnecting] = useState(false);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [roomId, setRoomId] = useState<string>(profile?.roomId ?? 'main-flat');
+  const [floorMapId, setFloorMapId] = useState<FloorMapId>(
+    profile?.floorMapId ?? DEFAULT_FLOOR_MAP_ID
+  );
   const [workforcePreset, setWorkforcePreset] = useState<string>('tech-product');
   const [desks, setDesks] = useState<DeskState[]>([]);
   const [users, setUsers] = useState<OfficeUser[]>([]);
@@ -116,6 +128,7 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
 
   const wsRef = useRef<WebSocket | null>(null);
   const selfIdRef = useRef<string | null>(null);
+  const floorMapIdRef = useRef<FloorMapId>(floorMapId);
   const usersRef = useRef<OfficeUser[]>([]);
   const activeDirectCallRef = useRef<ActiveDirectCall | null>(null);
   const incomingCallRef = useRef<IncomingCallInvite | null>(null);
@@ -136,6 +149,9 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
   useEffect(() => {
     usersRef.current = users;
   }, [users]);
+  useEffect(() => {
+    floorMapIdRef.current = floorMapId;
+  }, [floorMapId]);
   useEffect(() => {
     activeDirectCallRef.current = activeDirectCall;
   }, [activeDirectCall]);
@@ -476,6 +492,7 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
             roomId: profile.roomId,
             name: profile.name,
             avatarColor: profile.avatarColor,
+            floorMapId: profile.floorMapId,
             preferredDeskId: profile.preferredDeskId,
           } satisfies ClientMessage)
         );
@@ -492,8 +509,10 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
         switch (msg.type) {
           case 'room:init': {
             selfIdRef.current = msg.selfId;
+            floorMapIdRef.current = msg.snapshot.floorMapId;
             setSelfId(msg.selfId);
             setRoomId(msg.snapshot.roomId);
+            setFloorMapId(msg.snapshot.floorMapId);
             setWorkforcePreset(msg.snapshot.workforcePreset);
             setDesks(msg.snapshot.desks);
             setUsers(msg.snapshot.users);
@@ -560,6 +579,15 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
           case 'room:desks-synced': {
             setWorkforcePreset(msg.workforcePreset);
             setDesks(msg.desks);
+            break;
+          }
+
+          case 'room:map-changed': {
+            floorMapIdRef.current = msg.floorMapId;
+            setFloorMapId(msg.floorMapId);
+            setDesks(msg.desks);
+            setUsers(msg.users);
+            showToast(`Switched floor map to ${getFloorMap(msg.floorMapId).name}.`);
             break;
           }
 
@@ -769,13 +797,14 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     (nextX: number, nextY: number, facing: FacingDirection) => {
       const myId = selfIdRef.current;
       if (!myId) return;
+      const activeMapId = floorMapIdRef.current;
 
       // Optimistic local state update
       setUsers((prev) =>
         prev.map((u) => {
           if (u.id !== myId) return u;
-          const clamped = clampWalkablePosition(u.x, u.y, nextX, nextY);
-          const inMeeting = isInsideMeetingRoom(clamped.x, clamped.y);
+          const clamped = clampWalkablePosition(u.x, u.y, nextX, nextY, activeMapId);
+          const inMeeting = isInsideMeetingRoom(clamped.x, clamped.y, activeMapId);
           return {
             ...u,
             x: clamped.x,
@@ -830,6 +859,13 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
   const applyWorkforcePreset = useCallback(
     (presetId: string) => {
       sendWS({ type: 'desk:apply-preset', presetId });
+    },
+    [sendWS]
+  );
+
+  const changeFloorMap = useCallback(
+    (nextMapId: FloorMapId) => {
+      sendWS({ type: 'room:change-floor-map', floorMapId: nextMapId });
     },
     [sendWS]
   );
@@ -1124,6 +1160,7 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     reconnecting,
     selfId,
     roomId,
+    floorMapId,
     workforcePreset,
     desks,
     users,
@@ -1148,6 +1185,7 @@ export function useOfficeRealtime(profile: JoinProfile | null): OfficeRealtimeSt
     updateDeskDesignation,
     addDesk,
     applyWorkforcePreset,
+    changeFloorMap,
     startDirectCall,
     acceptIncomingCall,
     declineIncomingCall,

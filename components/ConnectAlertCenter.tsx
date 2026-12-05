@@ -101,7 +101,7 @@ export const ConnectAlertCenter: React.FC<ConnectAlertCenterProps> = ({
       {/* 1. Prominent On-Screen Connection Alerts Stack */}
       {incomingAlerts.length > 0 && (
         <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[440px] max-w-[calc(100vw-2rem)] flex flex-col gap-2.5"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[min(440px,calc(100vw-1.5rem))] max-h-[calc(100vh-5rem)] overflow-y-auto flex flex-col gap-2.5"
           role="region"
           aria-label="Incoming connection alerts"
         >
@@ -266,7 +266,7 @@ export const ConnectAlertCenter: React.FC<ConnectAlertCenterProps> = ({
 
       {/* 2. Live 1-on-1 Direct Chat Drawer */}
       {activeChatPeerId && (
-        <div className="fixed bottom-4 right-[336px] z-40 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-xl flex flex-col overflow-hidden">
+        <div className="fixed bottom-3 right-3 lg:right-[336px] z-40 w-[min(320px,calc(100vw-1.5rem))] max-h-[min(420px,calc(100vh-5rem))] rounded-xl bg-white border border-slate-200 shadow-xl flex flex-col overflow-hidden">
           <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div

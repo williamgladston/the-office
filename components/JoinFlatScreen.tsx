@@ -4,8 +4,15 @@
  */
 import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { AVATAR_COLORS, WORKFORCE_PRESETS } from '../shared/floorplan';
+import type { FloorMapId } from '../shared/officeTypes';
+import {
+  AVATAR_COLORS,
+  DEFAULT_FLOOR_MAP_ID,
+  WORKFORCE_PRESETS,
+  getFloorMap,
+} from '../shared/floorplan';
 import type { JoinProfile } from '../hooks/useOfficeRealtime';
+import { FloorMapPreviewGraphic, FloorMapSelector } from './FloorMapSelector';
 
 interface JoinFlatScreenProps {
   initialRoomId: string;
@@ -17,6 +24,9 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
   const [roomId, setRoomId] = useState(initialRoomId);
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
   const [presetId, setPresetId] = useState(WORKFORCE_PRESETS[0].id);
+  const [floorMapId, setFloorMapId] = useState<FloorMapId>(DEFAULT_FLOOR_MAP_ID);
+
+  const selectedMap = getFloorMap(floorMapId);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,6 +37,7 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
         roomId: cleanRoom,
         name: cleanName,
         avatarColor,
+        floorMapId,
       },
       presetId
     );
@@ -43,90 +54,48 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
         </span>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6 lg:p-12">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-          {/* Left Column: Architectural Flat Overview */}
-          <div className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-8">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
+        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
+          {/* Left Column: Selected Floor Map Preview */}
+          <div className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
             <div>
               <p className="text-xs font-medium text-teal-700">
                 Top-Down Shared Workspace
               </p>
               <h1 className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-slate-900 mt-2 text-balance">
-                A quiet studio flat where every team connects face to face.
+                A shared 2D office where every team connects face to face.
               </h1>
-              <p className="text-sm text-slate-600 mt-4 leading-relaxed max-w-xl">
-                Take a designated PC seat tailored to any workforce, click a teammate’s workstation to start a direct video or voice call, or step into the glass Meeting Room to connect everyone inside automatically.
+              <p className="text-sm text-slate-600 mt-3 leading-relaxed max-w-xl">
+                Choose your office floor map as you create a room, claim a designated PC seat, click any teammate’s PC to alert, chat, or call, or step into the Meeting Room to connect everyone inside automatically.
               </p>
             </div>
 
-            {/* Clean inline architectural SVG preview of the 2D top-down flat */}
-            <div className="mt-8 rounded-lg bg-[#EEF2F6] border border-slate-200 p-4">
-              <svg
-                viewBox="0 0 600 340"
-                className="w-full h-auto block"
-                role="img"
-                aria-label="Top-down studio flat floorplan diagram showing workstations and glass meeting room"
-              >
-                <rect x="20" y="20" width="560" height="300" rx="6" fill="#F2E8D8" stroke="#1E293B" strokeWidth="5" />
-                {/* Meeting Room */}
-                <rect x="380" y="22.5" width="197.5" height="190" fill="#E3F0ED" />
-                <line x1="380" y1="22" x2="380" y2="95" stroke="#334155" strokeWidth="4" />
-                <line x1="380" y1="150" x2="380" y2="214" stroke="#334155" strokeWidth="4" />
-                <line x1="380" y1="98" x2="380" y2="147" stroke="#0F766E" strokeWidth="2" strokeDasharray="4 4" />
-                <line x1="380" y1="214" x2="578" y2="214" stroke="#1E293B" strokeWidth="4" />
-                <ellipse cx="480" cy="118" rx="48" ry="26" fill="#7C5A3E" stroke="#5C402B" strokeWidth="1.5" />
-                <text x="394" y="42" fill="#0F766E" fontSize="10" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
-                  MEETING ROOM
-                </text>
-
-                {/* Kitchenette & Lounge */}
-                <rect x="22.5" y="228" width="170" height="89.5" fill="#EAECEF" />
-                <rect x="210" y="242" width="142" height="64" rx="6" fill="#DCE3DE" />
-                <rect x="224" y="274" width="84" height="22" rx="4" fill="#5B6E74" />
-
-                {/* 8 Workstation PCs */}
-                {[
-                  { x: 46, y: 54, occupied: true },
-                  { x: 124, y: 54, occupied: true },
-                  { x: 210, y: 54, occupied: false },
-                  { x: 288, y: 54, occupied: true },
-                  { x: 46, y: 152, occupied: false },
-                  { x: 124, y: 152, occupied: true },
-                  { x: 210, y: 152, occupied: false },
-                  { x: 288, y: 152, occupied: false },
-                ].map((d, i) => (
-                  <g key={i}>
-                    <rect
-                      x={d.x}
-                      y={d.y}
-                      width="62"
-                      height="30"
-                      rx="4"
-                      fill="#FFFFFF"
-                      stroke={d.occupied ? '#0F766E' : '#CBD5E1'}
-                      strokeWidth="1.5"
-                    />
-                    <rect x={d.x + 14} y={d.y + 6} width="34" height="5" rx="2" fill="#0F172A" />
-                    <rect
-                      x={d.x + 16}
-                      y={d.y + 10}
-                      width="30"
-                      height="1.5"
-                      fill={d.occupied ? '#14B8A6' : '#94A3B8'}
-                    />
-                  </g>
-                ))}
-              </svg>
+            {/* Live Selected Floor Map Diagram */}
+            <div className="mt-6 rounded-lg bg-[#EEF2F6] border border-slate-200 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-0.5">
+                <span className="text-xs font-semibold text-slate-900">
+                  {selectedMap.name}
+                </span>
+                <span className="text-[11px] font-medium text-teal-800">
+                  {selectedMap.styleLabel}
+                </span>
+              </div>
+              <div className="rounded-md overflow-hidden border border-slate-200/80 bg-white">
+                <FloorMapPreviewGraphic floorMapId={floorMapId} />
+              </div>
+              <p className="mt-2.5 text-[11px] text-slate-600 px-0.5">
+                {selectedMap.zonesSummary}
+              </p>
             </div>
 
-            <div className="mt-6 grid grid-cols-3 gap-4 pt-5 border-t border-slate-100 text-xs">
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-slate-100 text-xs">
               <div>
-                <p className="font-semibold text-slate-900">Any Workforce</p>
-                <p className="text-slate-500 mt-0.5">Edit any PC role or apply team templates</p>
+                <p className="font-semibold text-slate-900">Multiple Floor Maps</p>
+                <p className="text-slate-500 mt-0.5">Architectural flat, Pixel RPG HQ, or Central Loft</p>
               </div>
               <div>
-                <p className="font-semibold text-slate-900">Click PC to Call</p>
-                <p className="text-slate-500 mt-0.5">Direct WebRTC video & voice calls</p>
+                <p className="font-semibold text-slate-900">Click PC to Connect</p>
+                <p className="text-slate-500 mt-0.5">Alerts, chat, voice & WebRTC video calls</p>
               </div>
               <div>
                 <p className="font-semibold text-slate-900">Auto Meeting Room</p>
@@ -135,18 +104,18 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
             </div>
           </div>
 
-          {/* Right Column: Join Form */}
+          {/* Right Column: Room Creation & Floor Map Selector Form */}
           <form
             onSubmit={handleSubmit}
-            className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-8 flex flex-col justify-between"
+            className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sm:p-8 flex flex-col justify-between"
           >
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div>
                 <h2 className="font-display text-xl font-bold text-slate-900">
-                  Step Into the Flat
+                  Create or Join an Office
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Share the same room code or invite link to connect live with your team.
+                  Pick a floor map and share the room code to collaborate live with your team.
                 </p>
               </div>
 
@@ -168,6 +137,14 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700"
                 />
               </div>
+
+              {/* Floor Map Custom Dropdown with Hover Preview Pop-Up */}
+              <FloorMapSelector
+                value={floorMapId}
+                onChange={setFloorMapId}
+                label="Choose Floor Map"
+                previewSide="left"
+              />
 
               <div>
                 <label
@@ -195,7 +172,7 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
                   htmlFor="join-room"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Office Flat Room Code
+                  Office Room Code
                 </label>
                 <input
                   id="join-room"
@@ -233,9 +210,9 @@ export const JoinFlatScreen: React.FC<JoinFlatScreenProps> = ({ initialRoomId, o
 
             <button
               type="submit"
-              className="mt-8 w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
             >
-              Enter Studio Flat
+              Enter {selectedMap.name}
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
