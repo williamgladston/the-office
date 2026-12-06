@@ -7,8 +7,8 @@ import http from "http";
 import crypto from "crypto";
 import path from "path";
 import fs from "fs";
+import { fileURLToPath, pathToFileURL } from "url";
 import { WebSocketServer, WebSocket } from "ws";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import type {
   ClientMessage,
@@ -128,10 +128,69 @@ function getClientKey(req: any): string {
   return `ip:${xff || req?.ip || req?.socket?.remoteAddress || "unknown"}`;
 }
 
-async function startServer() {
+export interface StartServerOptions {
+  port?: number;
+  host?: string;
+  dev?: boolean;
+  envFile?: string | false;
+  quiet?: boolean;
+}
+
+export interface StartServerResult {
+  app: express.Express;
+  httpServer: http.Server;
+  wss: WebSocketServer;
+  port: number;
+  host: string;
+  url: string;
+  close: () => Promise<void>;
+}
+
+function resolvePackagePaths() {
+  const currentDir =
+    typeof __dirname !== "undefined"
+      ? __dirname
+      : path.dirname(fileURLToPath(import.meta.url));
+  const isBuiltBundle = path.basename(currentDir) === "dist";
+  const packageRoot = isBuiltBundle ? path.resolve(currentDir, "..") : currentDir;
+  const distPath = isBuiltBundle ? currentDir : path.join(packageRoot, "dist");
+  return { isBuiltBundle, packageRoot, distPath };
+}
+
+function loadEnvFile(envPath: string) {
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    if (!key || process.env[key] !== undefined) continue;
+    let val = line.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    process.env[key] = val;
+  }
+}
+
+export async function startServer(
+  options: StartServerOptions = {}
+): Promise<StartServerResult> {
+  if (options.envFile !== false) {
+    const targetEnv = options.envFile || path.join(process.cwd(), ".env");
+    loadEnvFile(targetEnv);
+  }
+
+  const { isBuiltBundle, packageRoot, distPath } = resolvePackagePaths();
   const app = express();
   app.set("trust proxy", 2);
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = options.port ?? (Number(process.env.PORT) || 3000);
+  const HOST = options.host ?? process.env.HOST ?? "0.0.0.0";
 
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -143,9 +202,13 @@ async function startServer() {
   });
 
   for (const dir of ["examples", "assets", "public"]) {
-    const dirPath = path.join(process.cwd(), dir);
-    if (fs.existsSync(dirPath)) {
-      app.use(`/${dir}`, express.static(dirPath));
+    const pkgDirPath = path.join(packageRoot, dir);
+    if (fs.existsSync(pkgDirPath)) {
+      app.use(`/${dir}`, express.static(pkgDirPath));
+    }
+    const cwdDirPath = path.join(process.cwd(), dir);
+    if (cwdDirPath !== pkgDirPath && fs.existsSync(cwdDirPath)) {
+      app.use(`/${dir}`, express.static(cwdDirPath));
     }
   }
 
@@ -354,15 +417,23 @@ async function startServer() {
     res.status(404).json({ error: "Video download is not enabled for this applet." });
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  const useViteDev =
+    options.dev !== undefined
+      ? options.dev
+      : !isBuiltBundle && process.env.NODE_ENV !== "production";
+
+  if (useViteDev) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(["/server.cjs", "/server.cjs.map"], (_req: any, res: any) => res.status(404).end());
+    app.use(
+      ["/server.cjs", "/server.cjs.map", "/index.mjs"],
+      (_req: any, res: any) => res.status(404).end()
+    );
     app.use(express.static(distPath));
     app.use((_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
@@ -981,9 +1052,50 @@ async function startServer() {
     });
   });
 
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`[Backend] Server running on http://localhost:${PORT}`);
+  return await new Promise<StartServerResult>((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(PORT, HOST, () => {
+      httpServer.removeListener("error", reject);
+      const addr = httpServer.address();
+      const boundPort = typeof addr === "object" && addr ? addr.port : PORT;
+      const displayHost = HOST === "0.0.0.0" || HOST === "::" ? "localhost" : HOST;
+      const url = `http://${displayHost}:${boundPort}`;
+      if (!options.quiet) {
+        console.log(`[Backend] Server running on ${url}`);
+      }
+      resolve({
+        app,
+        httpServer,
+        wss,
+        port: boundPort,
+        host: HOST,
+        url,
+        close: () =>
+          new Promise<void>((resClose, rejClose) => {
+            for (const client of wss.clients) {
+              client.terminate();
+            }
+            wss.close(() => {
+              httpServer.close((err) => {
+                if (err) rejClose(err);
+                else resClose();
+              });
+            });
+          }),
+      });
+    });
   });
 }
 
-startServer();
+const isMainModule =
+  typeof require !== "undefined" && typeof module !== "undefined"
+    ? require.main === module
+    : Boolean(process.argv[1]) &&
+      import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error("[Backend] Failed to start server:", err);
+    process.exit(1);
+  });
+}
