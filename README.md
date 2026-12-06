@@ -61,7 +61,6 @@ Choose a floor map when creating a room or switch layouts live from the **Workfo
 | ![Architectural Studio Flat](docs/screenshots/studio-flat.svg) | ![Pixel Office HQ](docs/screenshots/pixel-hq.svg) | ![Central Boardroom Loft](docs/screenshots/boardroom-loft.svg) |
 | Sunlit oak open studio with 8+2 PC workstations, kitchenette & espresso nook, lounge corner, quiet alcove, and an upper-right glass Meeting Room. | 2D Pixel RPG-style office surrounded by green lawn & trees, boardwalk entrance, sprint-board meeting nook, burgundy executive wing, cubicle pods, checkered break room, and glowing server racks. | Symmetric twin-wing architectural loft anchored by a central glass conference hub, west/east team wings, and a south espresso bar & lounge. |
 
-> **Tip:** Want to add live browser screenshots of your team in action? Drop PNG captures into `docs/screenshots/` and link them right here.
 
 ---
 
